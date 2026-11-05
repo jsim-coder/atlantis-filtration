@@ -1,0 +1,20 @@
+---
+description: Python backend standards
+globs:
+  - "**/*.py"
+alwaysApply: false
+---
+
+# Python standards
+
+- Use clear, idiomatic Python.
+- Prefer type hints for public functions and data structures.
+- Keep Lambda handlers thin when a Lambda is introduced. This release has none.
+- Put business logic in testable modules.
+- Validate input at the API boundary.
+- Avoid global mutable state.
+- Handle expected errors explicitly.
+- Do not expose stack traces or internal implementation details to users.
+- Use structured logging when an API exists.
+- Never log credentials, tokens, or personal information.
+- Add tests for normal, invalid, and boundary cases.

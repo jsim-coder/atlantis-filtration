@@ -1,0 +1,20 @@
+---
+description: Repository layout and where new work belongs
+alwaysApply: true
+---
+
+# Workspace layout
+
+This repository is a single Cursor workspace (open `atlantis-filtration.code-workspace` or the repo root).
+
+| Path | Purpose |
+| --- | --- |
+| `frontend/src/` | Public site that is deployed |
+| `frontend/previews/` | Local-only HTML experiments; not deployed |
+| `backend/src/atlantis/` | Local server and shared security headers |
+| `backend/tests/` | Tests |
+| `infrastructure/` | CloudFormation and the GitHub deploy policy template |
+| `docs/` | Product, architecture, security, delivery, operations, decisions, prompts |
+| `scripts/` | Local run, laptop deploy, and GitHub role setup |
+
+Do not add application source at the repository root. Do not place secrets or environment files in git.
