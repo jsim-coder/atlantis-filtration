@@ -46,14 +46,6 @@ Resources:
           - ServerSideEncryptionByDefault:
               SSEAlgorithm: AES256
             BucketKeyEnabled: true
-      LifecycleConfiguration:
-        Rules:
-          - Id: AbortIncompleteMultipart
-            Status: Enabled
-            Filter:
-              Prefix: ""
-            AbortIncompleteMultipartUpload:
-              DaysAfterInitiation: 1
       Tags:
         - Key: Application
           Value: atlantis-filtration
