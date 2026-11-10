@@ -24,6 +24,9 @@ secrets/
 .DS_Store
 Thumbs.db
 
+# Written at deploy from the Cognito stack outputs
+frontend/src/js/admin-config.js
+
 # Build output
 dist/
 build/

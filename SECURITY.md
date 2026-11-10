@@ -10,5 +10,6 @@ Until a dedicated security contact is established, record suspected vulnerabilit
 
 - Do not commit credentials, tokens, private keys, or personal information.
 - Use test data only during development. Water-test results from a real address do not belong in this repository.
-- The public site is static. Do not treat a future form as safe until the server validates and stores it.
+- The public site stores a booking when a visitor submits the form. Do not treat that form as safe until the server validates it. The Lambda in this repository does that validation.
+- The booking list is on `admin.html`. On AWS it requires a Cognito admin sign-in. Do not publish that list without the check.
 - Run the test workflow before deployment.

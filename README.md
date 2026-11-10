@@ -1,8 +1,8 @@
 # Atlantis Filtration
 
-Public website for Atlantis Water Filtration. v0.1.0 is the ideation release: the concept page, served locally and ready to publish on AWS with HTTPS.
+Public website for Atlantis Water Filtration. v0.2.0 is the concept page plus a booking form, served locally and published on AWS with HTTPS.
 
-The page is a static brochure. There is no login, no booking database, and no Lambda. Phone, email, and licence number on the page are still the concept placeholders.
+The brochure is still static. A visitor can leave a phone number and an email address, and an optional suburb. That booking is stored in DynamoDB in Sydney. Alert emails go to James.Renouf@gmail.com and service@waterrelief247.com.au after each address is verified in Amazon SES. Further alert inboxes can be added later. The footer shows licence number 346051C. `admin.html` lists those bookings after a Cognito sign-in.
 
 ## Open in Cursor
 
@@ -48,8 +48,9 @@ Set the printed role ARN as the repository variable `AWS_DEPLOY_ROLE_ARN`. No ac
 | --- | --- |
 | `frontend/src/` | Public site deployed to S3 |
 | `frontend/previews/` | Local-only HTML experiments, not deployed |
-| `backend/src/atlantis/` | Local static server and security headers |
-| `backend/tests/` | Page, header, and template tests |
+| `backend/src/atlantis/` | Local server, booking validation, and security headers |
+| `backend/lambda/booking/` | Booking Lambda entry point |
+| `backend/tests/` | Page, booking, header, and template tests |
 | `infrastructure/` | CloudFormation site stack and the GitHub deploy policy |
 | `docs/` | Product, architecture, security, delivery, operations, and decisions |
 | `scripts/` | Local run, laptop deploy, and GitHub role setup |

@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en-AU">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta name="robots" content="noindex" />
+<title>Bookings · Atlantis Water Filtration</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Quicksand:wght@600;700&family=Figtree:wght@400;500;600;700&display=swap">
+<style>
+:root{
+  --bg:#f2f6f9; --surface:#ffffff; --ink:#0b2644; --muted:#4d6279; --line:#d6e1ea;
+  --deep:#0b2644; --deep-ink:#eef6fa; --deep-muted:#a7c0d4; --brand:#5cd4e0;
+  --font-display:"Quicksand", system-ui, sans-serif;
+  --font-body:"Figtree", system-ui, sans-serif;
+}
+@media (prefers-color-scheme: dark){
+  :root{--bg:#071a30; --surface:#0d2340; --ink:#e6eff6; --muted:#9fb4c6; --line:#1d3655; color-scheme:dark}
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--font-body);line-height:1.5}
+header{background:var(--deep);color:var(--deep-ink)}
+header .bar{max-width:72rem;margin:0 auto;padding:1rem 16px;display:flex;align-items:center;justify-content:space-between;gap:1rem}
+header a{color:var(--deep-ink);text-decoration:none;font-family:var(--font-display);font-weight:700}
+main{max-width:72rem;margin:0 auto;padding:1.5rem 16px 3rem}
+h1{font-family:var(--font-display);font-size:1.8rem;margin:0 0 .4rem}
+.lede{color:var(--muted);margin:0 0 1.2rem}
+.actions{display:flex;gap:.6rem;margin:0 0 1rem}
+button,.linkish{border:0;border-radius:999px;padding:.55rem 1rem;font:600 1rem var(--font-body);cursor:pointer;background:var(--deep);color:#fff}
+button.quiet{background:transparent;color:var(--ink);border:1px solid var(--line)}
+button:disabled{opacity:.6;cursor:default}
+#status{min-height:1.4rem;color:var(--muted)}
+.table-wrap{overflow-x:auto;background:var(--surface);border:1px solid var(--line);border-radius:12px}
+table{width:100%;border-collapse:collapse}
+th,td{text-align:left;padding:.7rem .9rem;border-bottom:1px solid var(--line);white-space:nowrap;vertical-align:top}
+th{font-size:.8rem;letter-spacing:.04em;text-transform:uppercase;color:var(--muted)}
+td.detail{white-space:normal}
+.notes{margin:.2rem 0 .6rem;padding:0;list-style:none}
+.notes li{margin:.25rem 0}
+.quiet-note{margin:.2rem 0 .6rem;color:var(--muted)}
+.note-form{display:flex;flex-wrap:wrap;gap:.5rem;align-items:center}
+.note-form input{flex:1;min-width:12rem;padding:.45rem .6rem;border:1px solid var(--line);border-radius:8px;font:inherit;color:inherit;background:var(--bg)}
+.status{font-weight:700}
+</style>
+</head>
+<body>
+<header>
+  <div class="bar">
+    <a href="index.html">Atlantis Water Filtration</a>
+    <span>Bookings</span>
+  </div>
+</header>
+<main>
+  <h1>Bookings</h1>
+  <p class="lede">Phone numbers and email addresses left on the website. Add a note, and mark a booking complete when the visit is arranged.</p>
+  <div class="actions">
+    <button id="sign-in" type="button" hidden>Sign in</button>
+    <button id="forgot-password" class="quiet" type="button" hidden>Forgot password</button>
+    <button id="sign-out" class="quiet" type="button" hidden>Sign out</button>
+  </div>
+  <p id="status" role="status"></p>
+  <p id="booking-empty" hidden>No bookings yet.</p>
+  <div id="booking-table" class="table-wrap" hidden>
+    <table>
+      <thead>
+        <tr><th>Date</th><th>Phone</th><th>Email</th><th>Suburb</th><th>Status</th></tr>
+      </thead>
+      <tbody id="booking-rows"></tbody>
+    </table>
+  </div>
+</main>
+<noscript><p>Sign-in needs JavaScript.</p></noscript>
+<script src="js/admin-config.js"></script>
+<script src="js/admin.js"></script>
+</body>
+</html>

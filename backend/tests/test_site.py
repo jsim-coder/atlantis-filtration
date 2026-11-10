@@ -17,7 +17,7 @@ WORKFLOW = REPO / ".github" / "workflows" / "deploy-site.yml"
 
 
 def test_version_is_the_ideation_release() -> None:
-    assert __version__ == "0.1.0"
+    assert __version__ == "0.2.0"
 
 
 def test_landing_page_matches_the_concept_copy() -> None:
@@ -26,12 +26,20 @@ def test_landing_page_matches_the_concept_copy() -> None:
     assert "Sydney · Licensed plumbers" in html
     assert "We measure first, then recommend" in html
     assert "Australian Drinking Water Guidelines" in html
-    assert "[Your phone number]" in html
-    assert "[Your email address]" in html
-    assert "Licence no. [Your licence number]" in html
+    assert "Licence no. 346051C" in html
+    assert "Sydney and Surrounds" in html
+    assert "[Your phone number]" not in html
+    assert "[Your email address]" not in html
+    assert "service@waterrelief247.com.au" not in html
+    assert "James.Renouf@gmail.com" not in html
     assert "frame-runtime" not in html
     assert "claude.ai" not in html
-    assert "<script src=\"js/copy.js\"></script>" in html
+    assert "<script src=\"js/booking.js\"></script>" in html
+    assert "id=\"booking-form\"" in html
+    assert "action=\"/api/bookings\"" in html
+    assert "href=\"admin.html\"" in html
+    assert "water_source" not in html
+    assert "preferred_time" not in html
     assert "innerHTML" not in html
 
 
@@ -41,11 +49,29 @@ def test_logo_files_are_pngs() -> None:
         assert data.startswith(b"\x89PNG\r\n\x1a\n")
 
 
-def test_copy_script_does_not_inject_html() -> None:
-    script = (site_root() / "js" / "copy.js").read_text(encoding="utf-8")
-    assert "textContent" in script
-    for banned in ("innerHTML", "eval(", "document.write", "new Function"):
-        assert banned not in script
+def test_page_scripts_do_not_inject_html() -> None:
+    for name in ("booking.js", "admin.js"):
+        script = (site_root() / "js" / name).read_text(encoding="utf-8")
+        assert "textContent" in script
+        for banned in ("innerHTML", "eval(", "document.write", "new Function"):
+            assert banned not in script
+
+
+def test_admin_page_lists_bookings_without_publishing_the_inbox() -> None:
+    html = (site_root() / "admin.html").read_text(encoding="utf-8")
+    assert "noindex" in html
+    assert "<th>Date</th><th>Phone</th><th>Email</th><th>Suburb</th><th>Status</th>" in html
+    script = (site_root() / "js" / "admin.js").read_text(encoding="utf-8")
+    assert "Add note" in script
+    assert "Mark complete" in script
+    assert "/api/bookings/update" in script
+    assert "js/admin.js" in html
+    assert "Forgot password" in html
+    assert "forgotPassword" in script
+    assert "localStorage" in script
+    assert "James.Renouf@gmail.com" not in html
+    assert "service@waterrelief247.com.au" not in html
+    assert "innerHTML" not in html
 
 
 def test_template_is_private_https_and_low_cost() -> None:
@@ -71,8 +97,39 @@ def test_template_is_private_https_and_low_cost() -> None:
     assert "PriceClass_200" in template
     assert "Principal: \"*\"" not in template
     assert "PublicRead" not in template
-    for paid_or_unused in ("AWS::Lambda", "AWS::DynamoDB", "AWS::WAFv2", "AWS::ApiGateway"):
-        assert paid_or_unused not in template
+    assert "AWS::WAFv2" not in template
+    assert "AWS::ApiGateway::" not in template
+    assert "AWS::DynamoDB::Table" in template
+    assert "AWS::Lambda::Function" in template
+    assert "AWS::ApiGatewayV2::Api" in template
+    assert "PAY_PER_REQUEST" in template
+    assert "dynamodb:PutItem" in template
+    assert "dynamodb:Scan" not in template
+    assert "dynamodb:GetItem" in template
+    assert "dynamodb:UpdateItem" in template
+    assert "ThrottlingRateLimit: 2" in template
+    assert "ThrottlingBurstLimit: 5" in template
+    assert "POST /api/bookings" in template
+    assert "GET /api/bookings" in template
+    assert "POST /api/bookings/update" in template
+    assert "AuthorizationType: JWT" in template
+    assert "AllowAdminCreateUserOnly: true" in template
+    assert "GenerateSecret: false" in template
+    assert "MfaConfiguration: \"ON\"" in template
+    read_attributes = template.split("ReadAttributes:", 1)[1].split("WriteAttributes:", 1)[0]
+    assert "email_verified" in read_attributes
+    assert "AuthSessionValidity: 15" in template
+    login_style = (REPO / "infrastructure" / "admin-login.css").read_text(encoding="utf-8")
+    assert "#0b2644" in login_style
+    assert "set-ui-customization" in (REPO / "scripts" / "deploy-aws.ps1").read_text(encoding="utf-8")
+    assert "GroupName: admin" in template
+    assert "dynamodb:Query" in template
+    assert "atlantis-filtration-bookings" in template
+    assert "DenyCloudFrontLambdaPackages" in template
+    assert "James.Renouf@gmail.com,service@waterrelief247.com.au" in template
+    assert "james.renouf@gmail.com" in template
+    assert "CaseSensitive: false" in template
+    assert "DeletionPolicy: Retain" in template
 
 
 def test_github_deploy_has_no_long_lived_keys() -> None:
@@ -87,8 +144,15 @@ def test_github_deploy_has_no_long_lived_keys() -> None:
     assert "__HOSTED_ZONE_ID__" in policy
     assert "ap-southeast-2:__ACCOUNT_ID__:stack/atlantis-filtration-site" in policy
     assert "us-east-1:__ACCOUNT_ID__:stack/atlantis-filtration-certificate" in policy
-    assert "arn:aws:iam::" not in policy
-    for forbidden in ("s3:*", "iam:*", "lambda:", "dynamodb:"):
+    assert "arn:aws:iam::__ACCOUNT_ID__:role/atlantis-filtration-booking" in policy
+    assert "810393088923" not in policy
+    assert "lambda:CreateFunction" in policy
+    assert "cognito-idp:CreateUserPool" in policy
+    assert "cognito-idp:*" not in policy
+    assert "dynamodb:CreateTable" in policy
+    assert "iam:PassRole" in policy
+    assert "lambda.amazonaws.com" in policy
+    for forbidden in ("s3:*", "iam:*", "lambda:*", "dynamodb:*", "ses:*", "dynamodb:PutItem", "ses:SendEmail"):
         assert forbidden not in policy
 
 
@@ -105,7 +169,7 @@ def test_local_server_sends_security_headers_and_hides_listings() -> None:
             for name, value in SECURITY_HEADERS.items():
                 assert response.headers[name] == value
 
-        with urlopen(f"http://127.0.0.1:{port}/js/copy.js", timeout=5) as response:
+        with urlopen(f"http://127.0.0.1:{port}/js/booking.js", timeout=5) as response:
             assert response.status == 200
             assert response.headers["X-Content-Type-Options"] == "nosniff"
 

@@ -15,10 +15,12 @@ $zoneName = "$domain."
 Write-Host "Site bucket region is $siteRegion."
 Write-Host "CloudFront certificate region is $certificateRegion. CloudFront only reads custom-domain certificates from that region."
 
-aws sts get-caller-identity --output text | Out-Null
+$identityJson = aws sts get-caller-identity --output json
 if ($LASTEXITCODE -ne 0) {
     throw "AWS credentials are not available. Sign in with the AWS CLI, then run this script again."
 }
+$account = ($identityJson | ConvertFrom-Json).Account
+$packageBucket = "atlantis-filtration-site-$account"
 
 $zonesJson = aws route53 list-hosted-zones-by-name --dns-name $zoneName --output json
 if ($LASTEXITCODE -ne 0) {
@@ -57,11 +59,47 @@ if ($LASTEXITCODE -ne 0 -or $certificateArn -notlike "arn:aws:acm:us-east-1:*") 
     throw "The certificate stack did not return a us-east-1 certificate ARN."
 }
 
+aws s3api head-bucket --bucket $packageBucket --region $siteRegion | Out-Null
+if ($LASTEXITCODE -ne 0) {
+    throw "Site bucket $packageBucket was not found in $siteRegion. This script packages the booking function into that existing bucket."
+}
+
+$notifyOverride = @()
+if ($env:ATLANTIS_BOOKING_NOTIFY_EMAIL) {
+    $notifyOverride = @("NotifyEmail=$($env:ATLANTIS_BOOKING_NOTIFY_EMAIL.Trim())")
+}
+$build = Join-Path $root "build\booking-lambda"
+if (Test-Path $build) {
+    Remove-Item $build -Recurse -Force
+}
+New-Item -ItemType Directory -Path $build | Out-Null
+Copy-Item (Join-Path $root "backend\lambda\booking\booking_handler.py") $build
+Copy-Item (Join-Path $root "backend\src\atlantis\bookings.py") (Join-Path $build "bookings.py")
+$python = Join-Path $root ".venv\Scripts\python.exe"
+if (-not (Test-Path $python)) {
+    $python = "python"
+}
+& $python -m pip install --target $build --quiet tzdata
+if ($LASTEXITCODE -ne 0) {
+    throw "Could not add time zone data to the booking function."
+}
+$packaged = Join-Path $root "build\site.packaged.yaml"
+aws cloudformation package `
+    --region $siteRegion `
+    --template-file (Join-Path $root "infrastructure\site.yaml") `
+    --s3-bucket $packageBucket `
+    --s3-prefix lambda `
+    --output-template-file $packaged
+if ($LASTEXITCODE -ne 0) {
+    throw "Could not package the booking function. The site stack was not changed."
+}
+
 aws cloudformation deploy `
     --region $siteRegion `
     --stack-name $stack `
-    --template-file (Join-Path $root "infrastructure\site.yaml") `
-    --parameter-overrides "DomainName=$domain" "HostedZoneId=$zoneId" "Environment=ideation" "CertificateArn=$certificateArn" `
+    --template-file $packaged `
+    --parameter-overrides "DomainName=$domain" "HostedZoneId=$zoneId" "Environment=ideation" "CertificateArn=$certificateArn" $notifyOverride `
+    --capabilities CAPABILITY_NAMED_IAM `
     --tags $tags `
     --no-fail-on-empty-changeset
 if ($LASTEXITCODE -ne 0) {
@@ -90,11 +128,17 @@ if ($bucket -notlike "atlantis-filtration-site-*") {
 }
 
 $source = Join-Path $root "frontend\src"
+$adminDomain = Get-StackOutput "AdminHostedUiDomain"
+$adminClient = Get-StackOutput "AdminUserPoolClientId"
+if ($adminDomain -notmatch '^[A-Za-z0-9.-]+$' -or $adminClient -notmatch '^[A-Za-z0-9]+$') {
+    throw "Admin sign-in settings from the stack were not a hostname and a client id."
+}
+Set-Content -Path (Join-Path $source "js\admin-config.js") -Encoding ascii -Value "window.ATLANTIS_ADMIN = { domain: `"$adminDomain`", clientId: `"$adminClient`" };"
 aws s3 sync $source "s3://$bucket" --region $siteRegion --delete --cache-control "public, max-age=300"
 if ($LASTEXITCODE -ne 0) {
     throw "Upload to the private bucket failed."
 }
-foreach ($page in @("index.html", "404.html")) {
+foreach ($page in @("index.html", "404.html", "admin.html")) {
     aws s3 cp (Join-Path $source $page) "s3://$bucket/$page" `
         --region $siteRegion `
         --cache-control "no-cache" `
@@ -102,6 +146,26 @@ foreach ($page in @("index.html", "404.html")) {
     if ($LASTEXITCODE -ne 0) {
         throw "Upload of $page failed."
     }
+}
+aws s3 cp (Join-Path $source "js\admin-config.js") "s3://$bucket/js/admin-config.js" `
+    --region $siteRegion `
+    --cache-control "no-cache" `
+    --content-type "text/javascript; charset=utf-8"
+if ($LASTEXITCODE -ne 0) {
+    throw "Upload of admin-config.js failed."
+}
+
+$adminPool = Get-StackOutput "AdminUserPoolId"
+$loginCss = (Join-Path $root "infrastructure\admin-login.css") -replace '\\', '/'
+$loginMark = (Join-Path $root "frontend\src\atlantis-mark.png") -replace '\\', '/'
+aws cognito-idp set-ui-customization `
+    --region $siteRegion `
+    --user-pool-id $adminPool `
+    --client-id $adminClient `
+    --css "file://$loginCss" `
+    --image-file "fileb://$loginMark"
+if ($LASTEXITCODE -ne 0) {
+    throw "The admin sign-in page style could not be applied."
 }
 
 aws cloudfront create-invalidation --distribution-id $distributionId --paths "/*" --output text | Out-Null
@@ -111,4 +175,4 @@ if ($LASTEXITCODE -ne 0) {
 
 Write-Host "Published $siteUrl"
 Write-Host "CloudFront hostname: https://$cloudFrontHost"
-Write-Host "DNS can take a few minutes. The page contact lines are still placeholders."
+Write-Host "Booking alerts go to the template addresses unless ATLANTIS_BOOKING_NOTIFY_EMAIL replaces them. Verify each inbox in Amazon SES in $siteRegion. The first address is the sender. Add further inboxes as a comma-separated list with no spaces."

@@ -19,6 +19,8 @@ if ! aws sts get-caller-identity --output text >/dev/null; then
   echo "AWS credentials are not available. On a laptop, sign in first. In GitHub Actions, set AWS_DEPLOY_ROLE_ARN."
   exit 1
 fi
+ACCOUNT="$(aws sts get-caller-identity --query Account --output text)"
+PACKAGE_BUCKET="atlantis-filtration-site-${ACCOUNT}"
 
 export NAME
 ZONE_ID="$(python3 -c 'import json, os, subprocess
@@ -54,11 +56,36 @@ case "$CERTIFICATE_ARN" in
     ;;
 esac
 
+if ! aws s3api head-bucket --bucket "$PACKAGE_BUCKET" --region "$SITE_REGION" >/dev/null 2>&1; then
+  echo "Site bucket ${PACKAGE_BUCKET} was not found in ${SITE_REGION}. This script packages the booking function into that existing bucket."
+  exit 1
+fi
+
+NOTIFY="${ATLANTIS_BOOKING_NOTIFY_EMAIL:-}"
+NOTIFY_OVERRIDE=()
+if [[ -n "$NOTIFY" ]]; then
+  NOTIFY_OVERRIDE=("NotifyEmail=${NOTIFY}")
+fi
+BUILD="$ROOT/build/booking-lambda"
+rm -rf "$BUILD"
+mkdir -p "$BUILD"
+cp "$ROOT/backend/lambda/booking/booking_handler.py" "$BUILD/booking_handler.py"
+cp "$ROOT/backend/src/atlantis/bookings.py" "$BUILD/bookings.py"
+python3 -m pip install --target "$BUILD" --quiet tzdata
+PACKAGED="$ROOT/build/site.packaged.yaml"
+aws cloudformation package \
+  --region "$SITE_REGION" \
+  --template-file "$ROOT/infrastructure/site.yaml" \
+  --s3-bucket "$PACKAGE_BUCKET" \
+  --s3-prefix lambda \
+  --output-template-file "$PACKAGED"
+
 aws cloudformation deploy \
   --region "$SITE_REGION" \
   --stack-name "$STACK" \
-  --template-file "$ROOT/infrastructure/site.yaml" \
-  --parameter-overrides "DomainName=${DOMAIN}" "HostedZoneId=${ZONE_ID}" "Environment=ideation" "CertificateArn=${CERTIFICATE_ARN}" \
+  --template-file "$PACKAGED" \
+  --parameter-overrides "DomainName=${DOMAIN}" "HostedZoneId=${ZONE_ID}" "Environment=ideation" "CertificateArn=${CERTIFICATE_ARN}" "${NOTIFY_OVERRIDE[@]}" \
+  --capabilities CAPABILITY_NAMED_IAM \
   --tags "${TAGS[@]}" \
   --no-fail-on-empty-changeset
 
@@ -82,17 +109,40 @@ case "$BUCKET" in
     ;;
 esac
 
+ADMIN_DOMAIN="$(output AdminHostedUiDomain)"
+ADMIN_CLIENT="$(output AdminUserPoolClientId)"
+case "$ADMIN_DOMAIN" in
+  *[!A-Za-z0-9.-]*) echo "Admin sign-in domain was not a hostname."; exit 1 ;;
+esac
+case "$ADMIN_CLIENT" in
+  *[!A-Za-z0-9]*) echo "Admin client id was not expected."; exit 1 ;;
+esac
+printf 'window.ATLANTIS_ADMIN = { domain: "%s", clientId: "%s" };\n' "$ADMIN_DOMAIN" "$ADMIN_CLIENT" > "$ROOT/frontend/src/js/admin-config.js"
+
 aws s3 sync "$ROOT/frontend/src" "s3://${BUCKET}" \
   --region "$SITE_REGION" \
   --delete \
   --cache-control "public, max-age=300"
 
-for page in index.html 404.html; do
+for page in index.html 404.html admin.html; do
   aws s3 cp "$ROOT/frontend/src/${page}" "s3://${BUCKET}/${page}" \
     --region "$SITE_REGION" \
     --cache-control "no-cache" \
     --content-type "text/html; charset=utf-8"
 done
+
+aws s3 cp "$ROOT/frontend/src/js/admin-config.js" "s3://${BUCKET}/js/admin-config.js" \
+  --region "$SITE_REGION" \
+  --cache-control "no-cache" \
+  --content-type "text/javascript; charset=utf-8"
+
+ADMIN_POOL="$(output AdminUserPoolId)"
+aws cognito-idp set-ui-customization \
+  --region "$SITE_REGION" \
+  --user-pool-id "$ADMIN_POOL" \
+  --client-id "$ADMIN_CLIENT" \
+  --css "file://${ROOT}/infrastructure/admin-login.css" \
+  --image-file "fileb://${ROOT}/frontend/src/atlantis-mark.png"
 
 aws cloudfront create-invalidation \
   --distribution-id "$DISTRIBUTION" \
@@ -101,4 +151,4 @@ aws cloudfront create-invalidation \
 
 echo "Published ${SITE_URL}"
 echo "CloudFront hostname: https://$(output DistributionDomainName)"
-echo "DNS can take a few minutes. The page contact lines are still placeholders."
+echo "Booking alerts go to the template addresses unless ATLANTIS_BOOKING_NOTIFY_EMAIL replaces them. Verify each inbox in Amazon SES in ${SITE_REGION}. The first address is the sender. Add further inboxes as a comma-separated list with no spaces."

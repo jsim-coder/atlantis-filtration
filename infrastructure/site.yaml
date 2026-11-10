@@ -1,8 +1,12 @@
 AWSTemplateFormatVersion: "2010-09-09"
 Description: >
   Atlantis Filtration ideation site. Private S3 origin in ap-southeast-2,
-  CloudFront HTTPS, and Route 53 aliases. Deploy this stack in ap-southeast-2.
+  CloudFront HTTPS, Route 53 aliases, and a booking API. Deploy this stack in ap-southeast-2.
   Pass the certificate ARN from the us-east-1 certificate stack.
+
+Metadata:
+  AWSToolsMetrics:
+    AWSAgentToolkit: aws-cloudformation@3
 
 Parameters:
   DomainName:
@@ -25,6 +29,21 @@ Parameters:
     Type: String
     AllowedPattern: "^arn:aws:acm:us-east-1:[0-9]{12}:certificate/.+"
     Description: Certificate created in us-east-1 for this CloudFront distribution.
+  NotifyEmail:
+    Type: String
+    Default: James.Renouf@gmail.com,service@waterrelief247.com.au
+    AllowedPattern: '^$|^[^@\s,]+@[^@\s,]+\.[^@\s,]+(,[^@\s,]+@[^@\s,]+\.[^@\s,]+)*$'
+    Description: >
+      Comma-separated inboxes that receive booking alerts. The first address
+      sends the message and must be verified in Amazon SES. Leave blank to
+      save bookings without email.
+
+Conditions:
+  HasNotifyEmail: !Not [!Equals [!Ref NotifyEmail, ""]]
+  HasSecondNotifyEmail: !Not
+    - !Equals
+      - !Select [1, !Split [",", !Sub "${NotifyEmail}," ]]
+      - ""
 
 Resources:
   SiteBucket:
@@ -87,7 +106,7 @@ Resources:
             ReferrerPolicy: strict-origin-when-cross-origin
             Override: true
           ContentSecurityPolicy:
-            ContentSecurityPolicy: "default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; img-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; script-src 'self'; connect-src 'none'; object-src 'none'; upgrade-insecure-requests"
+            ContentSecurityPolicy: "default-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; img-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; script-src 'self'; connect-src 'self' https://*.auth.ap-southeast-2.amazoncognito.com; object-src 'none'; upgrade-insecure-requests"
             Override: true
           XSSProtection:
             Protection: false
@@ -124,6 +143,31 @@ Resources:
             OriginAccessControlId: !Ref OriginAccessControl
             S3OriginConfig:
               OriginAccessIdentity: ""
+          - Id: BookingApi
+            DomainName: !Sub "${BookingHttpApi}.execute-api.${AWS::Region}.amazonaws.com"
+            CustomOriginConfig:
+              OriginProtocolPolicy: https-only
+              OriginSSLProtocols:
+                - TLSv1.2
+        CacheBehaviors:
+          - PathPattern: /api/*
+            TargetOriginId: BookingApi
+            ViewerProtocolPolicy: redirect-to-https
+            Compress: false
+            AllowedMethods:
+              - GET
+              - HEAD
+              - OPTIONS
+              - PUT
+              - PATCH
+              - POST
+              - DELETE
+            CachedMethods:
+              - GET
+              - HEAD
+            CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad
+            OriginRequestPolicyId: b689b0a8-53d0-40ab-baf2-68738e2966ac
+            ResponseHeadersPolicyId: !Ref SecurityHeadersPolicy
         DefaultCacheBehavior:
           TargetOriginId: SiteBucket
           ViewerProtocolPolicy: redirect-to-https
@@ -175,6 +219,15 @@ Resources:
             Condition:
               StringEquals:
                 AWS:SourceArn: !Sub "arn:aws:cloudfront::${AWS::AccountId}:distribution/${Distribution}"
+          - Sid: DenyCloudFrontLambdaPackages
+            Effect: Deny
+            Principal:
+              Service: cloudfront.amazonaws.com
+            Action: s3:GetObject
+            Resource: !Sub "${SiteBucket.Arn}/lambda/*"
+            Condition:
+              StringEquals:
+                AWS:SourceArn: !Sub "arn:aws:cloudfront::${AWS::AccountId}:distribution/${Distribution}"
 
   ApexAliasA:
     Type: AWS::Route53::RecordSet
@@ -220,6 +273,347 @@ Resources:
         HostedZoneId: Z2FDTNDATAQYW2
         EvaluateTargetHealth: false
 
+  BookingTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      TableName: atlantis-filtration-bookings
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: pk
+          AttributeType: S
+        - AttributeName: sk
+          AttributeType: S
+      KeySchema:
+        - AttributeName: pk
+          KeyType: HASH
+        - AttributeName: sk
+          KeyType: RANGE
+      SSESpecification:
+        SSEEnabled: true
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: false
+      Tags:
+        - Key: Application
+          Value: atlantis-filtration
+        - Key: Environment
+          Value: !Ref Environment
+        - Key: Owner
+          Value: atlantis-filtration
+        - Key: CostAllocation
+          Value: ideation
+
+  BookingLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: /aws/lambda/atlantis-filtration-booking
+      RetentionInDays: 14
+
+  BookingRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: atlantis-filtration-booking
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+      Policies:
+        - PolicyName: save-booking
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - dynamodb:PutItem
+                  - dynamodb:Query
+                  - dynamodb:GetItem
+                  - dynamodb:UpdateItem
+                Resource: !GetAtt BookingTable.Arn
+
+  BookingMailPolicy:
+    Type: AWS::IAM::Policy
+    Condition: HasNotifyEmail
+    Properties:
+      PolicyName: send-booking-alert
+      Roles:
+        - !Ref BookingRole
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Action: ses:SendEmail
+            Resource: !Sub
+              - "arn:aws:ses:${AWS::Region}:${AWS::AccountId}:identity/${FromAddress}"
+              - FromAddress: !Select [0, !Split [",", !Ref NotifyEmail]]
+
+  # The sender identity already exists in this account and is verified.
+  # A normal stack update cannot adopt it, so only further inboxes are created here.
+  BookingEmailIdentityExtra:
+    Type: AWS::SES::EmailIdentity
+    Condition: HasSecondNotifyEmail
+    Properties:
+      EmailIdentity: !Select [1, !Split [",", !Sub "${NotifyEmail}," ]]
+
+  BookingFunction:
+    Type: AWS::Lambda::Function
+    DependsOn: BookingLogGroup
+    Properties:
+      FunctionName: atlantis-filtration-booking
+      Runtime: python3.12
+      Architectures:
+        - arm64
+      Handler: booking_handler.handler
+      Role: !GetAtt BookingRole.Arn
+      Timeout: 10
+      MemorySize: 256
+      Code: ../build/booking-lambda
+      Environment:
+        Variables:
+          BOOKING_TABLE: !Ref BookingTable
+          NOTIFY_EMAIL: !Ref NotifyEmail
+      Tags:
+        - Key: Application
+          Value: atlantis-filtration
+        - Key: Environment
+          Value: !Ref Environment
+        - Key: Owner
+          Value: atlantis-filtration
+        - Key: CostAllocation
+          Value: ideation
+
+  BookingHttpApi:
+    Type: AWS::ApiGatewayV2::Api
+    Properties:
+      Name: atlantis-filtration-bookings
+      ProtocolType: HTTP
+      Description: Accept website booking requests
+
+  BookingIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId: !Ref BookingHttpApi
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !Sub "arn:aws:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${BookingFunction.Arn}/invocations"
+      PayloadFormatVersion: "2.0"
+      TimeoutInMillis: 10000
+
+  BookingRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref BookingHttpApi
+      RouteKey: "POST /api/bookings"
+      AuthorizationType: NONE
+      Target: !Sub "integrations/${BookingIntegration}"
+
+  BookingStage:
+    Type: AWS::ApiGatewayV2::Stage
+    Properties:
+      ApiId: !Ref BookingHttpApi
+      StageName: $default
+      AutoDeploy: true
+      DefaultRouteSettings:
+        ThrottlingBurstLimit: 5
+        ThrottlingRateLimit: 2
+
+  BookingPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref BookingFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub
+        - "arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${ApiId}/${Stage}/POST/api/bookings"
+        - ApiId: !Ref BookingHttpApi
+          Stage: $default
+
+  AdminUserPool:
+    Type: AWS::Cognito::UserPool
+    Properties:
+      UserPoolName: atlantis-filtration-admin
+      UsernameAttributes:
+        - email
+      AutoVerifiedAttributes:
+        - email
+      UsernameConfiguration:
+        CaseSensitive: false
+      MfaConfiguration: "ON"
+      EnabledMfas:
+        - SOFTWARE_TOKEN_MFA
+      AdminCreateUserConfig:
+        AllowAdminCreateUserOnly: true
+      AccountRecoverySetting:
+        RecoveryMechanisms:
+          - Name: verified_email
+            Priority: 1
+      Policies:
+        PasswordPolicy:
+          MinimumLength: 12
+          RequireLowercase: true
+          RequireNumbers: true
+          RequireSymbols: true
+          RequireUppercase: true
+      UserPoolTags:
+        Project: atlantis-filtration
+        Environment: !Ref Environment
+
+  AdminUserPoolClient:
+    Type: AWS::Cognito::UserPoolClient
+    Properties:
+      ClientName: atlantis-filtration-admin
+      UserPoolId: !Ref AdminUserPool
+      GenerateSecret: false
+      AllowedOAuthFlowsUserPoolClient: true
+      AllowedOAuthFlows:
+        - code
+      AllowedOAuthScopes:
+        - openid
+        - email
+      CallbackURLs:
+        - !Sub "https://${DomainName}/admin.html"
+        - !Sub "https://www.${DomainName}/admin.html"
+        - "http://localhost:8765/admin.html"
+      LogoutURLs:
+        - !Sub "https://${DomainName}/admin.html"
+        - !Sub "https://www.${DomainName}/admin.html"
+        - "http://localhost:8765/admin.html"
+      SupportedIdentityProviders:
+        - COGNITO
+      ExplicitAuthFlows:
+        - ALLOW_USER_AUTH
+      PreventUserExistenceErrors: ENABLED
+      EnableTokenRevocation: true
+      RefreshTokenRotation:
+        Feature: ENABLED
+        RetryGracePeriodSeconds: 10
+      AccessTokenValidity: 1
+      IdTokenValidity: 1
+      RefreshTokenValidity: 12
+      TokenValidityUnits:
+        AccessToken: hours
+        IdToken: hours
+        RefreshToken: hours
+      AuthSessionValidity: 15
+      ReadAttributes:
+        - email
+        - email_verified
+      WriteAttributes:
+        - email
+
+  AdminUserPoolDomain:
+    Type: AWS::Cognito::UserPoolDomain
+    Properties:
+      Domain: !Sub "atlantis-filtration-${AWS::AccountId}"
+      UserPoolId: !Ref AdminUserPool
+      ManagedLoginVersion: 1
+
+  AdminGroup:
+    Type: AWS::Cognito::UserPoolGroup
+    Properties:
+      GroupName: admin
+      Description: Can read website bookings
+      UserPoolId: !Ref AdminUserPool
+      Precedence: 1
+
+  AdminUser:
+    Type: AWS::Cognito::UserPoolUser
+    Properties:
+      UserPoolId: !Ref AdminUserPool
+      Username: james.renouf@gmail.com
+      DesiredDeliveryMediums:
+        - EMAIL
+      UserAttributes:
+        - Name: email
+          Value: james.renouf@gmail.com
+        - Name: email_verified
+          Value: "true"
+
+  AdminUserGroup:
+    Type: AWS::Cognito::UserPoolUserToGroupAttachment
+    Properties:
+      GroupName: !Ref AdminGroup
+      Username: !Ref AdminUser
+      UserPoolId: !Ref AdminUserPool
+    DependsOn: AdminUser
+
+  AdminServiceUser:
+    Type: AWS::Cognito::UserPoolUser
+    Properties:
+      UserPoolId: !Ref AdminUserPool
+      Username: service@waterrelief247.com.au
+      DesiredDeliveryMediums:
+        - EMAIL
+      UserAttributes:
+        - Name: email
+          Value: service@waterrelief247.com.au
+        - Name: email_verified
+          Value: "true"
+
+  AdminServiceUserGroup:
+    Type: AWS::Cognito::UserPoolUserToGroupAttachment
+    Properties:
+      GroupName: !Ref AdminGroup
+      Username: !Ref AdminServiceUser
+      UserPoolId: !Ref AdminUserPool
+
+  BookingAuthorizer:
+    Type: AWS::ApiGatewayV2::Authorizer
+    Properties:
+      ApiId: !Ref BookingHttpApi
+      AuthorizerType: JWT
+      Name: admin-jwt
+      IdentitySource:
+        - $request.header.Authorization
+      JwtConfiguration:
+        Audience:
+          - !Ref AdminUserPoolClient
+        Issuer: !Sub "https://cognito-idp.${AWS::Region}.amazonaws.com/${AdminUserPool}"
+
+  BookingListRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref BookingHttpApi
+      RouteKey: "GET /api/bookings"
+      AuthorizationType: JWT
+      AuthorizerId: !Ref BookingAuthorizer
+      Target: !Sub "integrations/${BookingIntegration}"
+
+  BookingUpdateRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref BookingHttpApi
+      RouteKey: "POST /api/bookings/update"
+      AuthorizationType: JWT
+      AuthorizerId: !Ref BookingAuthorizer
+      Target: !Sub "integrations/${BookingIntegration}"
+
+  BookingListPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref BookingFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub
+        - "arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${ApiId}/${Stage}/GET/api/bookings"
+        - ApiId: !Ref BookingHttpApi
+          Stage: $default
+
+  BookingUpdatePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref BookingFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub
+        - "arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${ApiId}/${Stage}/POST/api/bookings/update"
+        - ApiId: !Ref BookingHttpApi
+          Stage: $default
+
 Outputs:
   BucketName:
     Description: Private site bucket
@@ -236,3 +630,15 @@ Outputs:
   CertificateArn:
     Description: us-east-1 ACM certificate used by CloudFront
     Value: !Ref CertificateArn
+  BookingTableName:
+    Description: DynamoDB table that stores website bookings
+    Value: !Ref BookingTable
+  AdminUserPoolId:
+    Description: Cognito user pool for the admin page
+    Value: !Ref AdminUserPool
+  AdminUserPoolClientId:
+    Description: Public app client for the admin page. It has no client secret.
+    Value: !Ref AdminUserPoolClient
+  AdminHostedUiDomain:
+    Description: Host for the Cognito sign-in page
+    Value: !Sub "${AdminUserPoolDomain}.auth.${AWS::Region}.amazoncognito.com"

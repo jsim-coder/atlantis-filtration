@@ -7,8 +7,11 @@ on:
       - main
     paths:
       - "frontend/**"
+      - "backend/lambda/**"
+      - "backend/src/atlantis/bookings.py"
       - "infrastructure/site.yaml"
       - "infrastructure/certificate.yaml"
+      - "scripts/deploy-site.sh"
       - ".github/workflows/deploy-site.yml"
 
 permissions:

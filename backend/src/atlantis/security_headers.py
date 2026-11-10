@@ -3,13 +3,13 @@
 CONTENT_SECURITY_POLICY = (
     "default-src 'none'; "
     "base-uri 'none'; "
-    "form-action 'none'; "
+    "form-action 'self'; "
     "frame-ancestors 'none'; "
     "img-src 'self'; "
     "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
     "font-src https://fonts.gstatic.com; "
     "script-src 'self'; "
-    "connect-src 'none'; "
+    "connect-src 'self' https://*.auth.ap-southeast-2.amazoncognito.com; "
     "object-src 'none'; "
     "upgrade-insecure-requests"
 )

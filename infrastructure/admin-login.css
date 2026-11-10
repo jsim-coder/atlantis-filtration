@@ -1,0 +1,38 @@
+.background-customizable {
+  background-color: #f2f6f9;
+}
+.banner-customizable {
+  background-color: #0b2644;
+  padding: 24px 0;
+}
+.logo-customizable {
+  max-width: 72px;
+  max-height: 72px;
+}
+.label-customizable {
+  color: #0b2644;
+  font-weight: 600;
+}
+.textDescription-customizable {
+  color: #4d6279;
+}
+.inputField-customizable {
+  border: 1px solid #d6e1ea;
+  border-radius: 8px;
+  color: #0b2644;
+}
+.submitButton-customizable {
+  background-color: #0b2644;
+  border-color: #0b2644;
+  color: #ffffff;
+  font-weight: 700;
+  border-radius: 999px;
+}
+.submitButton-customizable:hover {
+  background-color: #5cd4e0;
+  border-color: #5cd4e0;
+  color: #0b2644;
+}
+.errorMessage-customizable {
+  color: #8a1c2b;
+}
